@@ -8,6 +8,9 @@
 ;;;         edges become ONE closed outline. Holes / text inside the moved
 ;;;         shape move with it.
 ;;;  CCV    same for a column: from the bottom up, each shape moves down.
+;;;  CCG    a block of parts in rows and columns: rows are lined up on the
+;;;         left, each row is pulled together, then the rows are pulled
+;;;         together. Lines that cross the grid become long through-lines.
 ;;;  CCSET  set kerf, trim, and bridges (a 10 mm uncut gap in common lines
 ;;;         over 1000 mm: 1 gap above 1000, 2 from 2000 ...).
 ;;;
@@ -264,7 +267,8 @@
              (princ "\nCommon line too short to trim: drawn full length.")))
          (princ (strcat "\n  moved " (rtos (abs dx) 2 2) " mm, common line " (rtos (- y1 y0) 2 1) " mm"))
          (cc:layer)
-         (cc:cline xm y0 y1 ax)
+         (cc:seg xm y0 y1 ax)
+         (setq *cc-new* (cons (entlast) *cc-new*))
          (entdel eL)
          (entdel eR)
          newpl)))))
@@ -297,20 +301,140 @@
      (setq lst (mapcar 'cdr (cc:sort lst)))
      (setvar "CMDECHO" 0)
      (command "_.UNDO" "_Begin")
-     (setq cur (car lst) n 0 done T skip lst)
+     (setq cur (car lst) n 0 done T skip lst *cc-new* nil)
      (foreach nxt (cdr lst)
        (if done
          (progn
            (setq cur (cc:pair cur nxt ax skip))
            (if cur (setq n (1+ n)) (setq done nil)))))
+     (cc:finish)
      (command "_.UNDO" "_End")
      (setvar "CMDECHO" oldecho)
      (princ (strcat "\nCommonCut: " (itoa n) " common line(s) made."))))
   (setq *error* olderr)
   (princ))
 
+;;; merge the common lines made in this run that lie on one line and meet
+;;; across a crossing channel (grid through-lines), then redraw with bridges
+(defun cc:finish (/ lst d p q ty c a b out cur gapmax)
+  (setq lst nil gapmax (+ (* 2.0 *cc-trim*) *cc-kerf* (* 2.0 *cc-tol*)))
+  (foreach e *cc-new*
+    (if (and e (entget e))
+      (progn
+        (setq d (entget e) p (cdr (assoc 10 d)) q (cdr (assoc 11 d)))
+        (cond
+          ((equal (car p) (car q) 1e-6)
+           (setq lst (cons (list "V" (car p) (min (cadr p) (cadr q)) (max (cadr p) (cadr q))) lst))
+           (entdel e))
+          ((equal (cadr p) (cadr q) 1e-6)
+           (setq lst (cons (list "H" (cadr p) (min (car p) (car q)) (max (car p) (car q))) lst))
+           (entdel e))))))
+  ;; sort by type, position, start
+  (setq lst (mapcar 'cdr
+              (cc:sort (mapcar '(lambda (l)
+                                  (cons (+ (if (= (car l) "V") 0.0 1e12)
+                                           (* 1e4 (/ (fix (* (cadr l) 10.0)) 10.0))
+                                           (* 1e-4 (caddr l)))
+                                        l))
+                               lst))))
+  (setq out nil cur nil)
+  (foreach l lst
+    (if (and cur (= (car l) (car cur)) (equal (cadr l) (cadr cur) *cc-tol*)
+             (<= (caddr l) (+ (cadddr cur) gapmax)))
+      (setq cur (list (car cur) (cadr cur) (caddr cur) (max (cadddr cur) (cadddr l))))
+      (progn (if cur (setq out (cons cur out))) (setq cur l))))
+  (if cur (setq out (cons cur out)))
+  (foreach l out
+    (if (= (car l) "V")
+      (cc:cline (cadr l) (caddr l) (cadddr l) "H")
+      (cc:cline (cadr l) (- (cadddr l)) (- (caddr l)) "V")))
+  (setq *cc-new* nil)
+  (length out))
+
+;;; bounding box of a polyline's vertices: ((minx miny) (maxx maxy))
+(defun cc:vbox (e / v)
+  (setq v (cc:verts e))
+  (list (list (apply 'min (mapcar 'car v)) (apply 'min (mapcar 'cadr v)))
+        (list (apply 'max (mapcar 'car v)) (apply 'max (mapcar 'cadr v)))))
+
+;;; CCG: a block of parts in rows and columns
+(defun c:CCG (/ ss i en lst rows row bx olderr oldecho minx dx rmn rmx outl cur n ok)
+  (setq olderr *error* oldecho (getvar "CMDECHO"))
+  (defun *error* (msg)
+    (command "_.UNDO" "_End")
+    (setvar "CMDECHO" oldecho)
+    (setq *error* olderr)
+    (if (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")) (princ (strcat "\nCommonCut error: " msg)))
+    (princ))
+  (princ (strcat "\nCommonCut GRID  kerf " (rtos *cc-kerf* 2 2) " mm, trim " (rtos *cc-trim* 2 1)
+                 " mm.  Select the block of parts: "))
+  (setq ss (ssget '((0 . "LWPOLYLINE"))) lst nil)
+  (if ss
+    (progn
+      (setq i 0)
+      (repeat (sslength ss)
+        (setq en (ssname ss i))
+        (if (cc:closed en) (setq lst (cons (cons (cadr (car (cc:vbox en))) en) lst)))
+        (setq i (1+ i)))))
+  (if (< (length lst) 2)
+    (princ "\nSelect at least two CLOSED polylines.")
+    (progn
+      ;; rows: bottom-up; a part joins the row if it overlaps the row's first part by half its height
+      (setq lst (mapcar 'cdr (cc:sort lst)) rows nil row nil)
+      (foreach e lst
+        (setq bx (cc:vbox e))
+        (if (and row
+                 (> (- (min (cadr (cadr bx)) (cadr (cadr (cc:vbox (car (reverse row))))))
+                       (max (cadr (car bx)) (cadr (car (cc:vbox (car (reverse row)))))))
+                    (* 0.5 (min (- (cadr (cadr bx)) (cadr (car bx)))
+                                (- (cadr (cadr (cc:vbox (car (reverse row)))))
+                                   (cadr (car (cc:vbox (car (reverse row))))))))))
+          (setq row (cons e row))
+          (progn (if row (setq rows (cons (reverse row) rows))) (setq row (list e)))))
+      (if row (setq rows (cons (reverse row) rows)))
+      (setq rows (reverse rows))
+      (setvar "CMDECHO" 0)
+      (command "_.UNDO" "_Begin")
+      (setq *cc-new* nil n 0 ok T)
+      ;; line every row up on the left edge of the block
+      (setq minx (apply 'min (mapcar '(lambda (r) (apply 'min (mapcar '(lambda (e) (car (car (cc:vbox e)))) r))) rows)))
+      (setq outl nil)
+      (foreach r rows
+        (setq r (mapcar 'cdr (cc:sort (mapcar '(lambda (e) (cons (car (car (cc:vbox e))) e)) r))))
+        (setq dx (- minx (car (car (cc:vbox (car r))))))
+        (if (< dx -1e-6)
+          (progn
+            (setq rmn (list (apply 'min (mapcar '(lambda (e) (car (car (cc:vbox e)))) r))
+                            (apply 'min (mapcar '(lambda (e) (cadr (car (cc:vbox e)))) r)))
+                  rmx (list (apply 'max (mapcar '(lambda (e) (car (cadr (cc:vbox e)))) r))
+                            (apply 'max (mapcar '(lambda (e) (cadr (cadr (cc:vbox e)))) r))))
+            (cc:move-inside rmn rmx nil (list dx 0.0))))
+        ;; pull the row together left to right
+        (setq cur (car r))
+        (foreach nx (cdr r)
+          (if (and ok cur)
+            (progn
+              (setq cur (cc:pair cur nx "H" r))
+              (if cur (setq n (1+ n)) (setq ok nil)))))
+        (if cur (setq outl (append outl (list cur)))))
+      ;; pull the rows together bottom to top
+      (if ok
+        (progn
+          (setq cur (car outl))
+          (foreach nx (cdr outl)
+            (if cur
+              (progn
+                (setq cur (cc:pair cur nx "V" outl))
+                (if cur (setq n (1+ n))))))))
+      (setq i (cc:finish))
+      (command "_.UNDO" "_End")
+      (setvar "CMDECHO" oldecho)
+      (princ (strcat "\nCommonCut GRID: " (itoa (length rows)) " row(s), " (itoa i) " common line(s)."))))
+  (setq *error* olderr)
+  (princ))
+
 (defun c:CC () (cc:main "H"))
 (defun c:CCV () (cc:main "V"))
 
-(princ "\nCommonCut loaded: CC = side by side, CCV = one above the other, CCSET = kerf/trim.")
+(princ "\nCommonCut loaded: CC = row, CCV = column, CCG = grid, CCSET = settings.")
 (princ)

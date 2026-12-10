@@ -197,18 +197,27 @@
     (setq out (reverse r)))
   out)
 
-;;; draw the common line from ya to yb at x; longer than *cc-every* -> leave
-;;; *cc-gap* mm uncut bridges: 1 in the middle above 1000, 2 from 2000, ...
-(defun cc:cline (x ya yb ax / L nb k c a)
-  (setq L (- yb ya)
-        nb (if (and (> *cc-gap* 0.0) (> L *cc-every*)) (fix (/ L *cc-every*)) 0)
-        a ya k 1)
-  (repeat nb
-    (setq c (+ ya (/ (* L k) (+ nb 1.0))))
+;;; draw the common line from ya to yb at x. splits = places where other
+;;; common lines meet it (part corners). Each stretch between them that is
+;;; longer than *cc-every* gets *cc-gap* mm uncut bridges: 1 in its middle
+;;; above 1000, 2 from 2000 ... Stretches of 1000 or less get none.
+(defun cc:cline (x ya yb ax splits / pts s0 s1 Ls nb k gaps a tot)
+  (setq pts (list ya))
+  (foreach sv (mapcar 'cdr (cc:sort (mapcar '(lambda (v) (cons v v)) splits)))
+    (if (and (> sv (+ ya 1.0)) (< sv (- yb 1.0))) (setq pts (cons sv pts))))
+  (setq pts (reverse (cons yb pts)) gaps nil tot 0)
+  (while (cdr pts)
+    (setq s0 (car pts) s1 (cadr pts) Ls (- s1 s0) k 1
+          nb (if (and (> *cc-gap* 0.0) (> Ls *cc-every*)) (fix (/ Ls *cc-every*)) 0))
+    (repeat nb
+      (setq gaps (cons (+ s0 (/ (* Ls k) (+ nb 1.0))) gaps) k (1+ k)))
+    (setq tot (+ tot nb) pts (cdr pts)))
+  (setq gaps (reverse gaps) a ya)
+  (foreach c gaps
     (cc:seg x a (- c (/ *cc-gap* 2.0)) ax)
-    (setq a (+ c (/ *cc-gap* 2.0)) k (1+ k)))
+    (setq a (+ c (/ *cc-gap* 2.0))))
   (cc:seg x a yb ax)
-  (if (> nb 0) (princ (strcat ", " (itoa nb) " bridge(s)"))))
+  tot)
 
 (defun cc:seg (x ya yb ax)
   (entmake (list '(0 . "LINE") '(8 . "COMMON_CUT")
@@ -318,7 +327,7 @@
 ;;; redraw the common lines made in this run with bridges. Lines are NOT
 ;;; joined across crossings: every line stops *cc-trim* mm short of the
 ;;; outline and of any other common line, so cut lines never intersect.
-(defun cc:finish (/ lst d p q ty c a b out cur gapmax)
+(defun cc:finish (/ lst d p q ty c a b out cur gapmax reach nbr sp)
   (setq lst nil gapmax *cc-tol*)  ; no through-lines: lines never cross
   (foreach e *cc-new*
     (if (and e (entget e))
@@ -346,10 +355,20 @@
       (setq cur (list (car cur) (cadr cur) (caddr cur) (max (cadddr cur) (cadddr l))))
       (progn (if cur (setq out (cons cur out))) (setq cur l))))
   (if cur (setq out (cons cur out)))
+  (setq reach (+ *cc-trim* *cc-kerf* (* 2.0 *cc-tol*)) nbr 0)
   (foreach l out
-    (if (= (car l) "V")
-      (cc:cline (cadr l) (caddr l) (cadddr l) "H")
-      (cc:cline (cadr l) (- (cadddr l)) (- (caddr l)) "V")))
+    ;; where do perpendicular common lines come up to this one?
+    (setq sp nil)
+    (foreach m out
+      (if (and (/= (car m) (car l))
+               (> (cadr m) (caddr l)) (< (cadr m) (cadddr l))
+               (>= (cadr l) (- (caddr m) reach)) (<= (cadr l) (+ (cadddr m) reach)))
+        (setq sp (cons (cadr m) sp))))
+    (setq nbr (+ nbr
+                 (if (= (car l) "V")
+                   (cc:cline (cadr l) (caddr l) (cadddr l) "H" sp)
+                   (cc:cline (cadr l) (- (cadddr l)) (- (caddr l)) "V" (mapcar '- sp))))))
+  (if (> nbr 0) (princ (strcat "\n  " (itoa nbr) " bridge(s) added")))
   (setq *cc-new* nil)
   (length out))
 

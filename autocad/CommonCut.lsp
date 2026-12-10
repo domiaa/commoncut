@@ -10,7 +10,8 @@
 ;;;  CCV    same for a column: from the bottom up, each shape moves down.
 ;;;  CCG    a block of parts in rows and columns: rows are lined up on the
 ;;;         left, each row is pulled together, then the rows are pulled
-;;;         together. Lines that cross the grid become long through-lines.
+;;;         together. Each line stops 10 mm short of the outline and of the
+;;;         lines it meets, so no two cut lines intersect.
 ;;;  CCSET  set kerf, trim, and bridges (a 10 mm uncut gap in common lines
 ;;;         over 1000 mm: 1 gap above 1000, 2 from 2000 ...).
 ;;;
@@ -314,10 +315,11 @@
   (setq *error* olderr)
   (princ))
 
-;;; merge the common lines made in this run that lie on one line and meet
-;;; across a crossing channel (grid through-lines), then redraw with bridges
+;;; redraw the common lines made in this run with bridges. Lines are NOT
+;;; joined across crossings: every line stops *cc-trim* mm short of the
+;;; outline and of any other common line, so cut lines never intersect.
 (defun cc:finish (/ lst d p q ty c a b out cur gapmax)
-  (setq lst nil gapmax (+ (* 2.0 *cc-trim*) *cc-kerf* (* 2.0 *cc-tol*)))
+  (setq lst nil gapmax *cc-tol*)  ; no through-lines: lines never cross
   (foreach e *cc-new*
     (if (and e (entget e))
       (progn

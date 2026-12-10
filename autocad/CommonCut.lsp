@@ -1,13 +1,13 @@
 ;;; ===================================================================
 ;;;  CommonCut.lsp  -  common-line cutting for plasma, inside AutoCAD
 ;;;
-;;;  CC     select two closed polylines side by side. The RIGHT one is
-;;;         moved to the LEFT one with a kerf gap. The two facing edges
+;;;  CC     select two or more closed polylines in a row. From left to right,
+;;;         each shape is moved onto the one before it with a kerf gap. The two facing edges
 ;;;         are replaced by ONE common line (layer COMMON_CUT, red) on the
 ;;;         centre of the kerf, shortened at both ends (trim). The outer
 ;;;         edges become ONE closed outline. Holes / text inside the moved
 ;;;         shape move with it.
-;;;  CCV    same, one above the other: the TOP one moves down to the bottom.
+;;;  CCV    same for a column: from the bottom up, each shape moves down.
 ;;;  CCSET  set kerf and trim (remembered while the drawing is open).
 ;;;
 ;;;  Run CC again on the result and the next part to add more parts.
@@ -171,12 +171,79 @@
     (command "_.MOVE" ss "" "_non" '(0.0 0.0) "_non" (list (car mv) (cadr mv))))
   (sslength ss))
 
+;;; sort ((key . ename) ...) by key, smallest first
+(defun cc:sort (lst / out x ins r)
+  (setq out nil)
+  (foreach x lst
+    (setq r nil ins nil)
+    (foreach y out
+      (if (and (not ins) (< (car x) (car y))) (setq r (cons x r) ins T))
+      (setq r (cons y r)))
+    (if (not ins) (setq r (cons x r)))
+    (setq out (reverse r)))
+  out)
+
 (defun cc:closed (e) (= 1 (logand 1 (cdr (assoc 70 (entget e))))))
 
 (defun cc:avgx (vs) (/ (apply '+ (mapcar 'car vs)) (length vs)))
 
-(defun cc:main (ax / ss e1 e2 v1 v2 eL eR vL vR iL iR nL nR pL1 pL2 pR1 pR2
-                    Lx Rx Rx2 dx oy0 oy1 pathL pathR all lay xm y0 y1 olderr oldecho wv bmn bmx)
+;;; join shape eR onto shape eL (eL is left / bottom). Returns the new outline or nil.
+(defun cc:pair (eL eR ax skip / vL vR iL iR nL nR pL1 pL2 pR1 pR2 Lx Rx Rx2 dx oy0 oy1
+                               pathL pathR all lay xm y0 y1 wv bmn bmx newpl)
+  (setq vL (cc:ccw (cc:rot (cc:verts eL) ax))
+        vR (cc:ccw (cc:rot (cc:verts eR) ax))
+        iL (cc:face vL "R")
+        iR (cc:face vR "L"))
+  (cond
+    ((or (null iL) (null iR))
+     (princ "\nNo straight facing edges found between two neighbouring shapes.")
+     nil)
+    (T
+     (setq nL (length vL) nR (length vR)
+           pL1 (nth iL vL) pL2 (nth (rem (1+ iL) nL) vL)
+           pR1 (nth iR vR) pR2 (nth (rem (1+ iR) nR) vR)
+           Lx (/ (+ (car pL1) (car pL2)) 2.0)
+           Rx (/ (+ (car pR1) (car pR2)) 2.0)
+           dx (- (+ Lx *cc-kerf*) Rx)
+           Rx2 (+ Rx dx)
+           oy0 (max (min (cadr pL1) (cadr pL2)) (min (cadr pR1) (cadr pR2)))
+           oy1 (min (max (cadr pL1) (cadr pL2)) (max (cadr pR1) (cadr pR2))))
+     (if (< (- oy1 oy0) (* 2.0 *cc-tol*))
+       (progn (princ "\nTwo neighbouring shapes do not face each other: stopped there.") nil)
+       (progn
+         ;; holes, text etc. inside the moving shape go with it
+         (setq wv (cc:verts eR)
+               bmn (list (apply 'min (mapcar 'car wv)) (apply 'min (mapcar 'cadr wv)))
+               bmx (list (apply 'max (mapcar 'car wv)) (apply 'max (mapcar 'cadr wv))))
+         (cc:move-inside bmn bmx (append (list eL eR) skip) (cc:unrot (list dx 0.0) ax))
+         (setq vR (mapcar '(lambda (v) (list (+ (car v) dx) (cadr v) (caddr v))) vR))
+         ;; left path ends at oy0, right path starts at oy0 -> one closed outline
+         (setq pathL (if (> (cadr pL2) (cadr pL1))
+                       (cc:path vL iL Lx oy1 oy0)
+                       (cc:path vL iL Lx oy0 oy1))
+               pathR (if (< (cadr pR2) (cadr pR1))
+                       (cc:path vR iR Rx2 oy0 oy1)
+                       (cc:path vR iR Rx2 oy1 oy0))
+               all (cc:clean (append pathL pathR))
+               lay (cdr (assoc 8 (entget eL))))
+         (cc:mkpoly all ax lay)
+         (setq newpl (entlast))
+         (setq xm (+ Lx (/ *cc-kerf* 2.0)))
+         (if (> (- oy1 oy0) (+ (* 2.0 *cc-trim*) 1.0))
+           (setq y0 (+ oy0 *cc-trim*) y1 (- oy1 *cc-trim*))
+           (progn
+             (setq y0 oy0 y1 oy1)
+             (princ "\nCommon line too short to trim: drawn full length.")))
+         (cc:layer)
+         (entmake (list '(0 . "LINE") '(8 . "COMMON_CUT")
+                        (cons 10 (append (cc:unrot (list xm y0) ax) '(0.0)))
+                        (cons 11 (append (cc:unrot (list xm y1) ax) '(0.0)))))
+         (entdel eL)
+         (entdel eR)
+         (princ (strcat "\n  moved " (rtos (abs dx) 2 2) " mm, common line " (rtos (- y1 y0) 2 1) " mm"))
+         newpl)))))
+
+(defun cc:main (ax / ss i en lst olderr oldecho cur nxt n done skip)
   (setq olderr *error* oldecho (getvar "CMDECHO"))
   (defun *error* (msg)
     (command "_.UNDO" "_End")
@@ -185,70 +252,34 @@
     (if (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")) (princ (strcat "\nCommonCut error: " msg)))
     (princ))
   (princ (strcat "\nCommonCut  kerf " (rtos *cc-kerf* 2 2) " mm, trim " (rtos *cc-trim* 2 1)
-                 " mm  (CCSET to change).  Select the TWO shapes: "))
-  (setq ss (ssget '((0 . "LWPOLYLINE"))))
+                 " mm  (CCSET to change).  Select the shapes in one "
+                 (if (= ax "V") "column" "row") ": "))
+  (setq ss (ssget '((0 . "LWPOLYLINE"))) lst nil)
+  (if ss
+    (progn
+      (setq i 0)
+      (repeat (sslength ss)
+        (setq en (ssname ss i))
+        (if (cc:closed en)
+          (setq lst (cons (cons (cc:avgx (cc:rot (cc:verts en) ax)) en) lst)))
+        (setq i (1+ i)))))
   (cond
-    ((or (null ss) (/= (sslength ss) 2))
-     (princ "\nSelect exactly two closed polylines."))
-    ((not (and (cc:closed (ssname ss 0)) (cc:closed (ssname ss 1))))
-     (princ "\nBoth shapes must be CLOSED polylines (PEDIT > Close, or JOIN)."))
+    ((< (length lst) 2)
+     (princ "\nSelect at least two CLOSED polylines (JOIN or PEDIT > Close first)."))
     (T
-     (setq e1 (ssname ss 0) e2 (ssname ss 1)
-           v1 (cc:ccw (cc:rot (cc:verts e1) ax))
-           v2 (cc:ccw (cc:rot (cc:verts e2) ax)))
-     (if (< (cc:avgx v1) (cc:avgx v2))
-       (setq eL e1 vL v1 eR e2 vR v2)
-       (setq eL e2 vL v2 eR e1 vR v1))
-     (setq iL (cc:face vL "R") iR (cc:face vR "L"))
-     (if (or (null iL) (null iR))
-       (princ "\nNo straight facing edges found between the two shapes.")
-       (progn
-         (setq nL (length vL) nR (length vR)
-               pL1 (nth iL vL) pL2 (nth (rem (1+ iL) nL) vL)
-               pR1 (nth iR vR) pR2 (nth (rem (1+ iR) nR) vR)
-               Lx (/ (+ (car pL1) (car pL2)) 2.0)
-               Rx (/ (+ (car pR1) (car pR2)) 2.0)
-               dx (- (+ Lx *cc-kerf*) Rx)
-               Rx2 (+ Rx dx)
-               oy0 (max (min (cadr pL1) (cadr pL2)) (min (cadr pR1) (cadr pR2)))
-               oy1 (min (max (cadr pL1) (cadr pL2)) (max (cadr pR1) (cadr pR2))))
-         (if (< (- oy1 oy0) (* 2.0 *cc-tol*))
-           (princ "\nThe facing edges do not overlap: nothing to common-cut.")
-           (progn
-             (setvar "CMDECHO" 0)
-             (command "_.UNDO" "_Begin")
-             ;; holes, text etc. inside the moving shape go with it
-             (setq wv (cc:verts eR)
-                   bmn (list (apply 'min (mapcar 'car wv)) (apply 'min (mapcar 'cadr wv)))
-                   bmx (list (apply 'max (mapcar 'car wv)) (apply 'max (mapcar 'cadr wv))))
-             (cc:move-inside bmn bmx (list eL eR) (cc:unrot (list dx 0.0) ax))
-             (setq vR (mapcar '(lambda (v) (list (+ (car v) dx) (cadr v) (caddr v))) vR))
-             ;; left path ends at oy0, right path starts at oy0 -> one closed outline
-             (setq pathL (if (> (cadr pL2) (cadr pL1))
-                           (cc:path vL iL Lx oy1 oy0)
-                           (cc:path vL iL Lx oy0 oy1))
-                   pathR (if (< (cadr pR2) (cadr pR1))
-                           (cc:path vR iR Rx2 oy0 oy1)
-                           (cc:path vR iR Rx2 oy1 oy0))
-                   all (cc:clean (append pathL pathR))
-                   lay (cdr (assoc 8 (entget eL))))
-             (cc:mkpoly all ax lay)
-             (setq xm (+ Lx (/ *cc-kerf* 2.0)))
-             (if (> (- oy1 oy0) (+ (* 2.0 *cc-trim*) 1.0))
-               (setq y0 (+ oy0 *cc-trim*) y1 (- oy1 *cc-trim*))
-               (progn
-                 (setq y0 oy0 y1 oy1)
-                 (princ "\nCommon line too short to trim: drawn full length.")))
-             (cc:layer)
-             (entmake (list '(0 . "LINE") '(8 . "COMMON_CUT")
-                            (cons 10 (append (cc:unrot (list xm y0) ax) '(0.0)))
-                            (cons 11 (append (cc:unrot (list xm y1) ax) '(0.0)))))
-             (entdel eL)
-             (entdel eR)
-             (command "_.UNDO" "_End")
-             (setvar "CMDECHO" oldecho)
-             (princ (strcat "\nDone: moved " (rtos (abs dx) 2 2) " mm, common line "
-                            (rtos (- y1 y0) 2 1) " mm."))))))))
+     ;; left to right (bottom to top for CCV); each next shape is pulled onto the group
+     (setq lst (mapcar 'cdr (cc:sort lst)))
+     (setvar "CMDECHO" 0)
+     (command "_.UNDO" "_Begin")
+     (setq cur (car lst) n 0 done T skip lst)
+     (foreach nxt (cdr lst)
+       (if done
+         (progn
+           (setq cur (cc:pair cur nxt ax skip))
+           (if cur (setq n (1+ n)) (setq done nil)))))
+     (command "_.UNDO" "_End")
+     (setvar "CMDECHO" oldecho)
+     (princ (strcat "\nCommonCut: " (itoa n) " common line(s) made."))))
   (setq *error* olderr)
   (princ))
 

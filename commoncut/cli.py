@@ -40,6 +40,10 @@ def cmd_cut(a):
         cfg.min_common_length = a.min_length
     if a.ignore_layer:
         cfg.ignore_layers += a.ignore_layer
+    if a.no_pull:
+        cfg.auto_pull = False
+    if a.max_pull is not None:
+        cfg.max_pull = a.max_pull
     if a.no_sheet_detect:
         cfg.detect_sheet = False
     files = _collect(a.inputs)
@@ -102,6 +106,9 @@ def main(argv=None):
                    help="do not treat an enclosing rectangle as the plate outline")
     c.add_argument("--force", action="store_true",
                    help="common cut even where the table switches it off (thick plate)")
+    c.add_argument("--no-pull", action="store_true",
+                   help="do not move parts; only join edges already one kerf apart")
+    c.add_argument("--max-pull", type=float, help="largest gap auto-pull closes, mm (default 30)")
     c.add_argument("--no-preview", action="store_true", help="skip PNG previews")
     c.set_defaults(func=cmd_cut)
 

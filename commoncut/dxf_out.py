@@ -47,32 +47,37 @@ def write_sheet(path, g, result, remaining, keep_sheet=True):
             _add_run(msp, c.segs, "OPEN", False)
     for ln in result.common_lines:
         msp.add_line((ln.x1, ln.y1), (ln.x2, ln.y2), dxfattribs={"layer": "COMMON_CUT"})
-    for kind, data in g.marking:
+    offs = getattr(g, "marking_offsets", None) or [(0.0, 0.0)] * len(g.marking)
+    for (kind, data), off in zip(g.marking, offs):
         if kind == "geom":
             segs, closed = data
             _add_run(msp, segs, "MARKING", closed)
         else:
-            _copy_text(msp, data)
+            _copy_text(msp, data, off)
     doc.saveas(path)
 
 
-def _copy_text(msp, e):
+def _copy_text(msp, e, off=(0.0, 0.0)):
     t = e.dxftype()
+    dx, dy = off
     try:
         if t == "MTEXT":
             m = msp.add_mtext(e.text, dxfattribs={"layer": "MARKING"})
             for k in ("insert", "char_height", "rotation", "attachment_point", "width", "style"):
                 if e.dxf.hasattr(k):
                     m.dxf.set(k, e.dxf.get(k))
+            m.dxf.insert = m.dxf.insert + (dx, dy, 0)
         else:
             txt = e.dxf.text
             a = {"layer": "MARKING", "height": e.dxf.get("height", 2.5),
                  "rotation": e.dxf.get("rotation", 0.0)}
             x = msp.add_text(txt, dxfattribs=a)
-            x.dxf.insert = e.dxf.insert
-            for k in ("halign", "valign", "align_point", "width", "style"):
+            x.dxf.insert = e.dxf.insert + (dx, dy, 0)
+            for k in ("halign", "valign", "width", "style"):
                 if e.dxf.hasattr(k):
                     x.dxf.set(k, e.dxf.get(k))
+            if e.dxf.hasattr("align_point"):
+                x.dxf.align_point = e.dxf.align_point + (dx, dy, 0)
     except Exception:
         pass
 

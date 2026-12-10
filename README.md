@@ -23,13 +23,17 @@ Python 3.9 or newer, then in this folder:
 
     pip install -r requirements.txt
 
-## 2. Nest so that common lines exist
+## 2. Auto-pull: moving parts together
 
-The tool only joins edges that are already one kerf apart (0 to kerf + 0.3 mm).
-In NestFab, for the plates you want to common-cut, set the **part-to-part distance = kerf**
-(for example 2.2 mm on 10 mm plate). If the sheets are nested at a normal 8-10 mm spacing,
-the report tells you how many millimetres *could* be common-cut if they were re-nested.
-Straight edges only: arcs, holes and the plate edge are never merged.
+Parts nested at a normal spacing (for example 8-10 mm) are moved so that straight, facing
+edges sit exactly one kerf apart, and then those edges are merged into one cut line.
+A part moves straight toward its neighbour, with its holes and marking text. A move is
+refused if the part would come closer than one kerf to any other part or leave the plate
+(the smallest edge margin of the original nest is kept), or if it would break a common
+edge it already has. Max move is 30 mm by default (GUI box, `--max-pull`, or `max_pull` in
+the settings). Turn it off with the GUI tick box or `--no-pull`. Part positions then differ
+from the NestFab nest, so check the PNG preview. Straight edges only: arcs, holes and the
+plate edge are never merged.
 
 ## 3. Run
 

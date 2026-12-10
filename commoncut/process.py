@@ -8,6 +8,7 @@ from .config import Config, thickness_from_name
 from .dxf_in import read_sheet
 from .dxf_out import write_preview, write_sheet
 from .engine import find_common_lines, remaining_runs
+from .nest_pull import pull_parts
 
 
 def process_sheet(path: str, cfg: Config, out_dir: str, thickness: Optional[float] = None,
@@ -27,13 +28,20 @@ def process_sheet(path: str, cfg: Config, out_dir: str, thickness: Optional[floa
 
     g = read_sheet(path, cfg)
     warnings += g.warnings
+    before_outer = sum(c.length() for c in g.outers)
+    inner_len = sum(c.length() for c in g.inners)
+    pull = {"moved_parts": 0, "moves": 0, "max_move": 0.0}
+    if enabled and cfg.auto_pull:
+        pull = pull_parts(g, k, cfg)
+        if pull["moved_parts"]:
+            warnings.append(f"Auto-pull moved {pull['moved_parts']} part(s) (largest move "
+                            f"{pull['max_move']} mm) to sit one kerf apart. Part positions now "
+                            f"differ from the NestFab nest: check the preview.")
     res = find_common_lines(g, k, cfg, enabled=enabled)
     warnings += res.warnings
 
     remaining = {c.id: remaining_runs(c, res.removed, cfg.min_piece_length) for c in g.outers}
 
-    before_outer = sum(c.length() for c in g.outers)
-    inner_len = sum(c.length() for c in g.inners)
     after_outer = sum(s.length() for _, runs in remaining.values() for r in runs for s in r)
     common_len = sum(ln.length for ln in res.common_lines)
     before = before_outer + inner_len
@@ -56,7 +64,10 @@ def process_sheet(path: str, cfg: Config, out_dir: str, thickness: Optional[floa
 
     near = [m for m in res.near_misses if not m.get("disabled")]
     near_len = sum(m["length"] for m in near)
-    if near and not res.common_lines and enabled:
+    if near and enabled and cfg.auto_pull:
+        warnings.append(f"{len(near)} more edge pair(s) ({near_len:.0f} mm) are close but could not "
+                        f"be pulled together (another part or the plate edge is in the way).")
+    elif near and not res.common_lines and enabled:
         gaps = sorted({m["gap"] for m in near})
         warnings.append(
             f"No common lines at kerf spacing, but {len(near)} edge pair(s) "
@@ -81,6 +92,8 @@ def process_sheet(path: str, cfg: Config, out_dir: str, thickness: Optional[floa
         "common_cut": "ON" if enabled else "OFF",
         "parts": n_out,
         "holes": n_in,
+        "parts_moved": pull["moved_parts"],
+        "max_move_mm": pull["max_move"],
         "common_lines": len(res.common_lines),
         "common_length_mm": round(common_len, 1),
         "cut_length_before_mm": round(before, 1),
@@ -116,7 +129,8 @@ def write_report(rows: List[dict], path: str):
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
 
-    cols = ["sheet", "thickness_mm", "kerf_mm", "common_cut", "parts", "holes", "common_lines",
+    cols = ["sheet", "thickness_mm", "kerf_mm", "common_cut", "parts", "holes", "parts_moved",
+            "max_move_mm", "common_lines",
             "common_length_mm", "cut_length_before_mm", "cut_length_after_mm",
             "cut_length_saved_mm", "cut_saved_pct", "pierces_before", "pierces_after_est",
             "pierces_saved_est", "time_before_min", "time_after_min_est", "time_saved_min_est",

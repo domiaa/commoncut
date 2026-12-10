@@ -25,10 +25,15 @@ def load_config():
     return Config.load(p if os.path.exists(p) else None), (p if os.path.exists(p) else None)
 
 
-def run_files(files, thickness=None, kerf=None, force=False, preview=False, out_dir=None, log=print):
+def run_files(files, thickness=None, kerf=None, force=False, preview=False, out_dir=None, log=print,
+              auto_pull=None, max_pull=None):
     """Process files; each output goes next to its input unless out_dir is set."""
     from .process import process_sheet, write_report
     cfg, cfg_path = load_config()
+    if auto_pull is not None:
+        cfg.auto_pull = auto_pull
+    if max_pull is not None:
+        cfg.max_pull = max_pull
     log(f"Settings: {cfg_path or 'built-in defaults (put commoncut_config.json next to the exe to change)'}")
     rows = []
     for f in files:
@@ -38,7 +43,8 @@ def run_files(files, thickness=None, kerf=None, force=False, preview=False, out_
             r = process_sheet(f, cfg, target, thickness, kerf, force, preview, SUFFIX)
             rows.append(r)
             log(f"\n{name}\n  {r['thickness_mm']} mm, kerf {r['kerf_mm']} mm, common cut {r['common_cut']}"
-                f"\n  {r['parts']} parts, {r['common_lines']} common lines ({r['common_length_mm']:.0f} mm)"
+                f"\n  {r['parts']} parts, {r['parts_moved']} moved together (max {r['max_move_mm']} mm),"
+                f" {r['common_lines']} common lines ({r['common_length_mm']:.0f} mm)"
                 f"\n  cut length {r['cut_length_before_mm']:.0f} -> {r['cut_length_after_mm']:.0f} mm"
                 f" (saved {r['cut_saved_pct']}%), pierces {r['pierces_before']} -> {r['pierces_after_est']}"
                 f"\n  saved: {r['output_dxf']}")
@@ -104,10 +110,17 @@ def main():
     krf = tk.Entry(opt, width=8)
     krf.grid(row=0, column=3, sticky="w")
     force = tk.BooleanVar(value=False)
+    pull = tk.BooleanVar(value=True)
     prev = tk.BooleanVar(value=True)
     tk.Checkbutton(opt, text="Common cut also on thick plate (15-20 mm)", variable=force).grid(
         row=1, column=0, columnspan=2, sticky="w")
     tk.Checkbutton(opt, text="Save PNG preview", variable=prev).grid(row=1, column=2, columnspan=2, sticky="w")
+    tk.Checkbutton(opt, text="Move parts together to kerf distance (auto-pull)", variable=pull).grid(
+        row=2, column=0, columnspan=2, sticky="w")
+    tk.Label(opt, text="   Max move mm:").grid(row=2, column=2, sticky="e")
+    mp = tk.Entry(opt, width=8)
+    mp.insert(0, "30")
+    mp.grid(row=2, column=3, sticky="w")
 
     log = scrolledtext.ScrolledText(root, height=18, font=("Consolas", 9))
     log.pack(fill="both", expand=True, padx=8, pady=6)
@@ -128,7 +141,7 @@ def main():
             messagebox.showinfo("Common Cut", "Import one or more DXF files first.")
             return
         try:
-            t, k = num(thk), num(krf)
+            t, k, m = num(thk), num(krf), num(mp)
         except ValueError:
             messagebox.showerror("Common Cut", "Thickness and kerf must be numbers.")
             return
@@ -137,7 +150,8 @@ def main():
 
         def work():
             try:
-                run_files(list(files), t, k, force.get(), prev.get(), log=write)
+                run_files(list(files), t, k, force.get(), prev.get(), log=write,
+                          auto_pull=pull.get(), max_pull=m)
                 write("\nDone.")
             except Exception:
                 write(traceback.format_exc())
@@ -148,7 +162,8 @@ def main():
     run_btn.config(command=run)
     refresh()
     write("1. Import DXF  2. Check thickness  3. RUN.  Output: '<name> COMMON CUT.dxf' next to each file.\n"
-          "Nest in NestFab with part spacing = kerf, or there is nothing to join.")
+          "Auto-pull moves parts that face each other (gap up to 'Max move') to kerf distance,\n"
+          "then merges the shared edges into one cut line.")
     root.mainloop()
 
 

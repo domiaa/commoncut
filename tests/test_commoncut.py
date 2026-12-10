@@ -87,6 +87,7 @@ def test_touching_and_blocks(samples):
 def test_spacing_report_and_disabled(samples, tmp_path):
     files, _ = samples
     cfg = Config()
+    cfg.auto_pull = False
     r = process_sheet(files["sheet_10mm_spacing8.dxf"], cfg, str(tmp_path), preview=False)
     assert r["common_lines"] == 0 and r["potential_extra_mm"] > 3000
     assert "NestFab" in r["warnings"]
@@ -119,3 +120,34 @@ def test_partlist_grouping():
         assert list(plates["thickness_mm"]) == [6, 10, 20]
         assert int(plates[plates["thickness_mm"] == 10]["total_qty"].iloc[0]) == 6
         assert set(s[s["type"] == "SECTION"]["group"]) == {"HEA200", "L50*5"}
+
+
+def test_auto_pull(samples, tmp_path):
+    from itertools import combinations
+    from shapely.geometry import Polygon
+    from commoncut.nest_pull import pull_parts
+    files, _ = samples
+    cfg = Config()
+    g = read_sheet(files["sheet_10mm_spacing8.dxf"], cfg)
+    texts_before = [t for t in g.marking_offsets]
+    info = pull_parts(g, 2.2, cfg)
+    assert info["moved_parts"] >= 6 and info["max_move"] <= cfg.max_pull
+    polys = [Polygon(c.points()) for c in g.outers]
+    for a, b in combinations(polys, 2):
+        if a.contains(b) or b.contains(a):
+            continue
+        assert a.distance(b) >= 2.2 - cfg.tolerance - 1e-6
+    sheet = Polygon(g.sheet.points())
+    assert all(sheet.contains(p) for p in polys)
+    # holes still inside their parts
+    for h in g.inners:
+        hp = Polygon(h.points())
+        assert any(p.contains(hp) for p in polys)
+    assert any(o != (0.0, 0.0) for o in g.marking_offsets)
+    res = find_common_lines(g, 2.2, cfg)
+    assert len(res.common_lines) == 6
+    # a sheet already at kerf spacing is not touched
+    g2 = read_sheet(files["sheet_10mm_kerf.dxf"], cfg)
+    assert pull_parts(g2, 2.2, cfg)["moved_parts"] == 0
+    r = process_sheet(files["sheet_10mm_spacing8.dxf"], cfg, str(tmp_path), preview=False)
+    assert r["common_lines"] == 6 and r["cut_saved_pct"] > 15

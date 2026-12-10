@@ -35,6 +35,8 @@ class Config:
     chain_tolerance: float = 0.05    # mm, joining loose LINE/ARC ends into contours
     flatten_error: float = 0.02      # mm, for splines/ellipses and containment tests
     near_gap: float = 30.0           # mm, report "almost common" edges up to this gap
+    auto_pull: bool = True           # move parts together so facing edges sit one kerf apart
+    max_pull: float = 30.0           # mm, largest gap auto-pull will close
     detect_sheet: bool = True
     ignore_layers: List[str] = field(default_factory=list)
     marking_layers: List[str] = field(default_factory=lambda: [r"MARK", r"TEXT", r"ENGRAV", r"ETCH", r"PUNCH"])

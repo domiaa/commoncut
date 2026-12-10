@@ -20,6 +20,7 @@ TEXT_TYPES = {"TEXT", "MTEXT", "ATTRIB"}
 class SheetGeometry:
     contours: List[Contour] = field(default_factory=list)
     marking: list = field(default_factory=list)       # (kind, data) tuples
+    marking_offsets: list = field(default_factory=list)  # (dx, dy) per text item (auto-pull)
     warnings: List[str] = field(default_factory=list)
     sheet: Contour | None = None
 
@@ -236,6 +237,7 @@ def read_sheet(path: str, cfg) -> SheetGeometry:
                           f"{cfg.chain_tolerance} mm). They are copied to layer OPEN untouched.")
 
     _classify(raw_closed, g, cfg)
+    g.marking_offsets = [(0.0, 0.0)] * len(g.marking)
     for i, c in enumerate(g.contours):
         c.id = i
     # map inner contours to the part that owns them (for reporting)

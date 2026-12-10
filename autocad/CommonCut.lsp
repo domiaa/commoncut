@@ -8,7 +8,8 @@
 ;;;         edges become ONE closed outline. Holes / text inside the moved
 ;;;         shape move with it.
 ;;;  CCV    same for a column: from the bottom up, each shape moves down.
-;;;  CCSET  set kerf and trim (remembered while the drawing is open).
+;;;  CCSET  set kerf, trim, and bridges (a 10 mm uncut gap in common lines
+;;;         over 1000 mm: 1 gap above 1000, 2 from 2000 ...).
 ;;;
 ;;;  Run CC again on the result and the next part to add more parts.
 ;;;  Ctrl+Z undoes one CC completely.
@@ -19,6 +20,8 @@
 (if vl-load-com (vl-load-com))
 (if (not *cc-kerf*) (setq *cc-kerf* 2.2))
 (if (not *cc-trim*) (setq *cc-trim* 10.0))
+(if (not *cc-every*) (setq *cc-every* 1000.0))
+(if (not *cc-gap*) (setq *cc-gap* 10.0))
 (setq *cc-tol* 0.5)
 
 (defun c:CCSET (/ k tr)
@@ -28,7 +31,14 @@
   (initget 4)
   (setq tr (getreal (strcat "\nShorten common line at each end, mm <" (rtos *cc-trim* 2 1) ">: ")))
   (if tr (setq *cc-trim* tr))
-  (princ (strcat "\nCommonCut: kerf " (rtos *cc-kerf* 2 2) " mm, trim " (rtos *cc-trim* 2 1) " mm."))
+  (initget 6)
+  (setq tr (getreal (strcat "\nBridge every ... mm of common line <" (rtos *cc-every* 2 0) ">: ")))
+  (if tr (setq *cc-every* tr))
+  (initget 4)
+  (setq tr (getreal (strcat "\nBridge (uncut gap) width mm, 0 = none <" (rtos *cc-gap* 2 1) ">: ")))
+  (if tr (setq *cc-gap* tr))
+  (princ (strcat "\nCommonCut: kerf " (rtos *cc-kerf* 2 2) " mm, trim " (rtos *cc-trim* 2 1)
+                 " mm, bridge " (rtos *cc-gap* 2 1) " mm every " (rtos *cc-every* 2 0) " mm."))
   (princ))
 
 ;;; ---- vertices as (x y bulge) -------------------------------------
@@ -183,6 +193,24 @@
     (setq out (reverse r)))
   out)
 
+;;; draw the common line from ya to yb at x; longer than *cc-every* -> leave
+;;; *cc-gap* mm uncut bridges: 1 in the middle above 1000, 2 from 2000, ...
+(defun cc:cline (x ya yb ax / L nb k c a)
+  (setq L (- yb ya)
+        nb (if (and (> *cc-gap* 0.0) (> L *cc-every*)) (fix (/ L *cc-every*)) 0)
+        a ya k 1)
+  (repeat nb
+    (setq c (+ ya (/ (* L k) (+ nb 1.0))))
+    (cc:seg x a (- c (/ *cc-gap* 2.0)) ax)
+    (setq a (+ c (/ *cc-gap* 2.0)) k (1+ k)))
+  (cc:seg x a yb ax)
+  (if (> nb 0) (princ (strcat ", " (itoa nb) " bridge(s)"))))
+
+(defun cc:seg (x ya yb ax)
+  (entmake (list '(0 . "LINE") '(8 . "COMMON_CUT")
+                 (cons 10 (append (cc:unrot (list x ya) ax) '(0.0)))
+                 (cons 11 (append (cc:unrot (list x yb) ax) '(0.0))))))
+
 (defun cc:closed (e) (= 1 (logand 1 (cdr (assoc 70 (entget e))))))
 
 (defun cc:avgx (vs) (/ (apply '+ (mapcar 'car vs)) (length vs)))
@@ -234,13 +262,11 @@
            (progn
              (setq y0 oy0 y1 oy1)
              (princ "\nCommon line too short to trim: drawn full length.")))
+         (princ (strcat "\n  moved " (rtos (abs dx) 2 2) " mm, common line " (rtos (- y1 y0) 2 1) " mm"))
          (cc:layer)
-         (entmake (list '(0 . "LINE") '(8 . "COMMON_CUT")
-                        (cons 10 (append (cc:unrot (list xm y0) ax) '(0.0)))
-                        (cons 11 (append (cc:unrot (list xm y1) ax) '(0.0)))))
+         (cc:cline xm y0 y1 ax)
          (entdel eL)
          (entdel eR)
-         (princ (strcat "\n  moved " (rtos (abs dx) 2 2) " mm, common line " (rtos (- y1 y0) 2 1) " mm"))
          newpl)))))
 
 (defun cc:main (ax / ss i en lst olderr oldecho cur nxt n done skip)

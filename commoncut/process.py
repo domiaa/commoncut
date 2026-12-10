@@ -9,6 +9,7 @@ from .dxf_in import read_sheet
 from .dxf_out import write_preview, write_sheet
 from .engine import find_common_lines, remaining_runs
 from .nest_pull import pull_parts
+from .outline import finalize
 
 
 def process_sheet(path: str, cfg: Config, out_dir: str, thickness: Optional[float] = None,
@@ -40,9 +41,12 @@ def process_sheet(path: str, cfg: Config, out_dir: str, thickness: Optional[floa
     res = find_common_lines(g, k, cfg, enabled=enabled)
     warnings += res.warnings
 
-    remaining = {c.id: remaining_runs(c, res.removed, cfg.min_piece_length) for c in g.outers}
+    remaining = {c.id: remaining_runs(c, res.removed, cfg.min_piece_length,
+                                    k + cfg.tolerance if enabled else 0.0) for c in g.outers}
 
-    after_outer = sum(s.length() for _, runs in remaining.values() for r in runs for s in r)
+    chains, fw = finalize(g, res, remaining, k, cfg)
+    warnings += fw
+    after_outer = sum(s.length() for segs, _ in chains for s in segs)
     common_len = sum(ln.length for ln in res.common_lines)
     before = before_outer + inner_len
     after = after_outer + inner_len + common_len
@@ -79,11 +83,11 @@ def process_sheet(path: str, cfg: Config, out_dir: str, thickness: Optional[floa
 
     os.makedirs(out_dir, exist_ok=True)
     out_dxf = os.path.join(out_dir, f"{name}{suffix}.dxf")
-    write_sheet(out_dxf, g, res, remaining)
+    write_sheet(out_dxf, g, res, chains)
     out_png = None
     if preview:
         out_png = os.path.join(out_dir, f"{name}{suffix}.png")
-        write_preview(out_png, g, res, remaining, title=f"{name}  |  {thk} mm  |  kerf {k} mm")
+        write_preview(out_png, g, res, chains, title=f"{name}  |  {thk} mm  |  kerf {k} mm")
 
     return {
         "sheet": name,

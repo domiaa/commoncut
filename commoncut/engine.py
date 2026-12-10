@@ -236,7 +236,9 @@ def _mk(cur, ux, uy, off) -> CommonLine:
 
 
 def remaining_runs(contour, removed: Dict[Tuple[int, int], List[Tuple[float, float]]],
-                   min_piece: float) -> Tuple[bool, List[List[Seg]]]:
+                   min_piece: float, bridge: float = 0.0) -> Tuple[bool, List[List[Seg]]]:
+    """bridge: removed stretches closer than this are joined (the stub between them sits
+    over a kerf channel that the merged common line cuts anyway)."""
     """Cut the removed stretches out of a contour. Returns (still_closed, runs)."""
     pieces: List[Tuple[Seg, bool]] = []   # (segment, gap_after)
     gap_at_start = False
@@ -250,7 +252,7 @@ def remaining_runs(contour, removed: Dict[Tuple[int, int], List[Tuple[float, flo
         iv = sorted(iv)
         merged = []
         for a, b in iv:
-            if merged and a <= merged[-1][1] + min_piece:
+            if merged and a <= merged[-1][1] + max(min_piece, bridge):
                 merged[-1][1] = max(merged[-1][1], b)
             else:
                 merged.append([a, b])

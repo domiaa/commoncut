@@ -26,7 +26,7 @@ def _add_run(msp, segs: List[Seg], layer: str, closed: bool):
     msp.add_lwpolyline(pts, format="xyb", close=closed, dxfattribs={"layer": layer})
 
 
-def write_sheet(path, g, result, remaining, keep_sheet=True):
+def write_sheet(path, g, result, chains, keep_sheet=True):
     """remaining: dict contour_id -> (closed, runs)."""
     doc = ezdxf.new("R2010", setup=False)
     doc.units = ezdxf.units.MM
@@ -37,14 +37,12 @@ def write_sheet(path, g, result, remaining, keep_sheet=True):
     if keep_sheet and g.sheet is not None:
         _add_run(msp, g.sheet.segs, "SHEET", True)
     for c in g.contours:
-        if c.kind == "OUTER":
-            closed, runs = remaining[c.id]
-            for r in runs:
-                _add_run(msp, r, "OUTER", closed)
-        elif c.kind == "INNER":
+        if c.kind == "INNER":
             _add_run(msp, c.segs, "INNER", True)
         elif c.kind == "OPEN":
             _add_run(msp, c.segs, "OPEN", False)
+    for segs, closed in chains:
+        _add_run(msp, segs, "OUTER", closed)
     for ln in result.common_lines:
         msp.add_line((ln.x1, ln.y1), (ln.x2, ln.y2), dxfattribs={"layer": "COMMON_CUT"})
     offs = getattr(g, "marking_offsets", None) or [(0.0, 0.0)] * len(g.marking)
@@ -82,7 +80,7 @@ def _copy_text(msp, e, off=(0.0, 0.0)):
         pass
 
 
-def write_preview(path, g, result, remaining, title=""):
+def write_preview(path, g, result, chains, title=""):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -101,14 +99,12 @@ def write_preview(path, g, result, remaining, title=""):
     if g.sheet is not None:
         draw(g.sheet.segs, "#9a9a9a", 0.8)
     for c in g.contours:
-        if c.kind == "OUTER":
-            closed, runs = remaining[c.id]
-            for r in runs:
-                draw(r, "#222222", 0.9)
-        elif c.kind == "INNER":
+        if c.kind == "INNER":
             draw(c.segs, "#1f5fbf", 0.8)
         elif c.kind == "OPEN":
             draw(c.segs, "#c000c0", 1.0)
+    for segs, _ in chains:
+        draw(segs, "#222222", 0.9)
     for ln in result.common_lines:
         ax.plot([ln.x1, ln.x2], [ln.y1, ln.y2], color="#e0201b", linewidth=2.2)
     for kind, data in g.marking:

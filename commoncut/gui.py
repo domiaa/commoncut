@@ -26,7 +26,7 @@ def load_config():
 
 
 def run_files(files, thickness=None, kerf=None, force=False, preview=False, out_dir=None, log=print,
-              auto_pull=None, max_pull=None):
+              auto_pull=None, max_pull=None, trim=None):
     """Process files; each output goes next to its input unless out_dir is set."""
     from .process import process_sheet, write_report
     cfg, cfg_path = load_config()
@@ -34,6 +34,8 @@ def run_files(files, thickness=None, kerf=None, force=False, preview=False, out_
         cfg.auto_pull = auto_pull
     if max_pull is not None:
         cfg.max_pull = max_pull
+    if trim is not None:
+        cfg.common_trim = trim
     log(f"Settings: {cfg_path or 'built-in defaults (put commoncut_config.json next to the exe to change)'}")
     rows = []
     for f in files:
@@ -121,6 +123,10 @@ def main():
     mp = tk.Entry(opt, width=8)
     mp.insert(0, "30")
     mp.grid(row=2, column=3, sticky="w")
+    tk.Label(opt, text="Common line shorter at each end, mm:").grid(row=3, column=0, sticky="w")
+    tr = tk.Entry(opt, width=8)
+    tr.insert(0, "10")
+    tr.grid(row=3, column=1, sticky="w")
 
     log = scrolledtext.ScrolledText(root, height=18, font=("Consolas", 9))
     log.pack(fill="both", expand=True, padx=8, pady=6)
@@ -141,7 +147,7 @@ def main():
             messagebox.showinfo("Common Cut", "Import one or more DXF files first.")
             return
         try:
-            t, k, m = num(thk), num(krf), num(mp)
+            t, k, m, tm = num(thk), num(krf), num(mp), num(tr)
         except ValueError:
             messagebox.showerror("Common Cut", "Thickness and kerf must be numbers.")
             return
@@ -151,7 +157,7 @@ def main():
         def work():
             try:
                 run_files(list(files), t, k, force.get(), prev.get(), log=write,
-                          auto_pull=pull.get(), max_pull=m)
+                          auto_pull=pull.get(), max_pull=m, trim=tm)
                 write("\nDone.")
             except Exception:
                 write(traceback.format_exc())
@@ -163,7 +169,8 @@ def main():
     refresh()
     write("1. Import DXF  2. Check thickness  3. RUN.  Output: '<name> COMMON CUT.dxf' next to each file.\n"
           "Auto-pull moves parts that face each other (gap up to 'Max move') to kerf distance,\n"
-          "then merges the shared edges into one cut line.")
+          "merges each pair of shared edges into one cut line (shortened at both ends),\n"
+          "and joins the outer edges into one outline around the group.")
     root.mainloop()
 
 

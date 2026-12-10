@@ -73,6 +73,15 @@ def make_blocks_sheet(path, gap):
     doc.saveas(path)
 
 
+def make_four_plates(path, gap=8.0):
+    """Four plates side by side (like the user's example) nested at a normal gap."""
+    doc = ezdxf.new("R2010")
+    msp = doc.modelspace()
+    for i in range(4):
+        _rect(msp, 100 + i * (400 + gap), 100, 400, 950)
+    doc.saveas(path)
+
+
 def make_all(out_dir):
     os.makedirs(out_dir, exist_ok=True)
     files = {
@@ -81,6 +90,7 @@ def make_all(out_dir):
         "sheet_10mm_spacing8.dxf": lambda p: make_sheet(p, 8.0),
         "blocks_6mm.dxf": lambda p: make_blocks_sheet(p, 1.8),
         "sheet_20mm_kerf.dxf": lambda p: make_sheet(p, 3.2),
+        "four_plates_10mm.dxf": lambda p: make_four_plates(p, 8.0),
     }
     for name, fn in files.items():
         fn(os.path.join(out_dir, name))

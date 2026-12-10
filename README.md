@@ -35,6 +35,14 @@ the settings). Turn it off with the GUI tick box or `--no-pull`. Part positions 
 from the NestFab nest, so check the PNG preview. Straight edges only: arcs, holes and the
 plate edge are never merged.
 
+## 2b. One outline, shortened common lines
+
+After pulling, every pair of touching edges becomes ONE common line, and the outer edges of
+the joined parts become ONE closed outline (four plates side by side -> one rectangle with
+three lines inside). Each common line is shortened by **10 mm at both ends** (GUI box,
+`--trim`, or `common_trim` in the settings; 0 = full length). Those 10 mm stay uncut and
+hold the parts together until you break them apart.
+
 ## 3. Run
 
     python -m commoncut cut "D:\Nests\PL10" -o "D:\Nests\PL10\CC"

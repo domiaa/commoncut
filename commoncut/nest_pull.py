@@ -136,6 +136,26 @@ def pull_parts(g, kerf: float, cfg) -> dict:
                 return False
         return True
 
+    def feasible_except(pid, dx, dy, grp):
+        P = translate(polys[pid], dx, dy)
+        if sheet_area is not None and not sheet_area.buffer(1e-6).contains(P):
+            return False
+        for j in ptree.query(P.buffer(min_gap)):
+            q = ids[int(j)]
+            if q not in grp and P.distance(polys[q]) < min_gap - 1e-6:
+                return False
+        return True
+
+    def group_of(pid):
+        seen, todo = {pid}, [pid]
+        while todo:
+            x = todo.pop()
+            for q in partners(x):
+                if q not in seen:
+                    seen.add(q)
+                    todo.append(q)
+        return seen
+
     def apply(pid, dx, dy):
         _shift_contour(by_id[pid], dx, dy)
         for h in holes[pid]:
@@ -199,12 +219,22 @@ def pull_parts(g, kerf: float, cfg) -> dict:
             if polys[a.contour].area < polys[b.contour].area:
                 options.reverse()
             for pid, dx, dy, target in options:
-                if not feasible(pid, dx, dy):
+                # 1) move the part alone, if it keeps all its common edges
+                if feasible(pid, dx, dy):
+                    old = partners(pid)
+                    new = partners(pid, dx, dy)
+                    if target in new and old <= new:
+                        apply(pid, dx, dy)
+                        moves += 1
+                        done = True
+                        break
+                # 2) move the part together with every part already joined to it
+                grp = group_of(pid)
+                if target in grp or len(grp) == 1:
                     continue
-                old = partners(pid)
-                new = partners(pid, dx, dy)
-                if target in new and old <= new:
-                    apply(pid, dx, dy)
+                if all(feasible_except(m, dx, dy, grp) for m in grp):
+                    for m in grp:
+                        apply(m, dx, dy)
                     moves += 1
                     done = True
                     break

@@ -1,0 +1,90 @@
+{
+  "table": [
+    {
+      "thickness": 2,
+      "kerf": 1.4,
+      "common_cut": true,
+      "speed_mm_min": 6000,
+      "pierce_s": 0.3
+    },
+    {
+      "thickness": 3,
+      "kerf": 1.5,
+      "common_cut": true,
+      "speed_mm_min": 5000,
+      "pierce_s": 0.4
+    },
+    {
+      "thickness": 4,
+      "kerf": 1.6,
+      "common_cut": true,
+      "speed_mm_min": 4300,
+      "pierce_s": 0.5
+    },
+    {
+      "thickness": 5,
+      "kerf": 1.7,
+      "common_cut": true,
+      "speed_mm_min": 3800,
+      "pierce_s": 0.5
+    },
+    {
+      "thickness": 6,
+      "kerf": 1.8,
+      "common_cut": true,
+      "speed_mm_min": 3300,
+      "pierce_s": 0.6
+    },
+    {
+      "thickness": 8,
+      "kerf": 2.0,
+      "common_cut": true,
+      "speed_mm_min": 2600,
+      "pierce_s": 0.8
+    },
+    {
+      "thickness": 10,
+      "kerf": 2.2,
+      "common_cut": true,
+      "speed_mm_min": 2100,
+      "pierce_s": 1.0
+    },
+    {
+      "thickness": 12,
+      "kerf": 2.5,
+      "common_cut": true,
+      "speed_mm_min": 1700,
+      "pierce_s": 1.2
+    },
+    {
+      "thickness": 15,
+      "kerf": 2.8,
+      "common_cut": false,
+      "speed_mm_min": 1300,
+      "pierce_s": 1.5
+    },
+    {
+      "thickness": 20,
+      "kerf": 3.2,
+      "common_cut": false,
+      "speed_mm_min": 900,
+      "pierce_s": 2.0
+    }
+  ],
+  "tolerance": 0.3,
+  "angle_tolerance_deg": 0.2,
+  "min_common_length": 20.0,
+  "min_piece_length": 0.5,
+  "chain_tolerance": 0.05,
+  "flatten_error": 0.02,
+  "near_gap": 30.0,
+  "detect_sheet": true,
+  "ignore_layers": [],
+  "marking_layers": [
+    "MARK",
+    "TEXT",
+    "ENGRAV",
+    "ETCH",
+    "PUNCH"
+  ]
+}

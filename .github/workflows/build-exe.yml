@@ -2,7 +2,10 @@ name: Build Windows exe
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ["v*"]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -20,3 +23,16 @@ jobs:
         with:
           name: CommonCut-windows
           path: dist/
+      - run: Compress-Archive -Path dist\* -DestinationPath CommonCut-windows.zip
+        shell: pwsh
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: CommonCut (latest build)
+          prerelease: false
+          make_latest: true
+          body: "Download CommonCut.exe below. Put commoncut_config.json next to it to set your own kerf and speeds."
+          files: |
+            dist/CommonCut.exe
+            dist/commoncut_config.json
+            CommonCut-windows.zip

@@ -16,7 +16,7 @@
 ;;;  are loose lines; CONVERTPOLY for old 2D polylines). The facing edges
 ;;;  must be straight.
 ;;; ===================================================================
-(vl-load-com)
+(if vl-load-com (vl-load-com))
 (if (not *cc-kerf*) (setq *cc-kerf* 2.2))
 (if (not *cc-trim*) (setq *cc-trim* 10.0))
 (setq *cc-tol* 0.5)
@@ -138,37 +138,45 @@
     (entmake '((0 . "LAYER") (100 . "AcDbSymbolTableRecord") (100 . "AcDbLayerTableRecord")
                (2 . "COMMON_CUT") (70 . 0) (62 . 1) (6 . "Continuous")))))
 
-(defun cc:bbox (e / mn mx)
-  (vla-getboundingbox (vlax-ename->vla-object e) 'mn 'mx)
-  (list (vlax-safearray->list mn) (vlax-safearray->list mx)))
+;;; points that describe where an entity is (for the "inside" test)
+(defun cc:entpts (d / ty c r pts)
+  (setq ty (cdr (assoc 0 d)))
+  (cond
+    ((member ty '("CIRCLE" "ARC"))
+     (setq c (cdr (assoc 10 d)) r (cdr (assoc 40 d)))
+     (list (list (- (car c) r) (- (cadr c) r)) (list (+ (car c) r) (+ (cadr c) r))))
+    ((= ty "LINE") (list (cdr (assoc 10 d)) (cdr (assoc 11 d))))
+    ((= ty "LWPOLYLINE")
+     (foreach g d (if (= (car g) 10) (setq pts (cons (cdr g) pts))))
+     pts)
+    ((assoc 10 d) (list (cdr (assoc 10 d))))
+    (T nil)))
 
-;;; move everything lying fully inside shape e's box (holes, text) by vector mv
-(defun cc:move-inside (e skip mv / bb mn mx all i en r bmn bmx obj)
-  (setq bb (cc:bbox e) mn (car bb) mx (cadr bb))
-  (setq all (ssget "_X" '((410 . "Model"))) i 0)
+;;; move everything lying fully inside box (mn mx) by vector mv (holes, text ...)
+(defun cc:move-inside (mn mx skip mv / all i en pts ok ss)
+  (setq all (ssget "_X" '((410 . "Model"))) i 0 ss (ssadd))
   (if all
     (repeat (sslength all)
       (setq en (ssname all i))
       (if (not (member en skip))
         (progn
-          (setq obj (vlax-ename->vla-object en))
-          (setq r (vl-catch-all-apply 'vla-getboundingbox (list obj 'bmn 'bmx)))
-          (if (not (vl-catch-all-error-p r))
-            (progn
-              (setq bmn (vlax-safearray->list bmn) bmx (vlax-safearray->list bmx))
-              (if (and (>= (car bmn) (- (car mn) *cc-tol*)) (>= (cadr bmn) (- (cadr mn) *cc-tol*))
-                       (<= (car bmx) (+ (car mx) *cc-tol*)) (<= (cadr bmx) (+ (cadr mx) *cc-tol*)))
-                (vl-catch-all-apply 'vla-move
-                  (list obj (vlax-3d-point 0.0 0.0 0.0)
-                        (vlax-3d-point (car mv) (cadr mv) 0.0))))))))
-      (setq i (1+ i)))))
+          (setq pts (cc:entpts (entget en)) ok (and pts T))
+          (foreach p pts
+            (if (not (and (>= (car p) (- (car mn) *cc-tol*)) (>= (cadr p) (- (cadr mn) *cc-tol*))
+                          (<= (car p) (+ (car mx) *cc-tol*)) (<= (cadr p) (+ (cadr mx) *cc-tol*))))
+              (setq ok nil)))
+          (if ok (ssadd en ss))))
+      (setq i (1+ i))))
+  (if (> (sslength ss) 0)
+    (command "_.MOVE" ss "" "_non" '(0.0 0.0) "_non" (list (car mv) (cadr mv))))
+  (sslength ss))
 
 (defun cc:closed (e) (= 1 (logand 1 (cdr (assoc 70 (entget e))))))
 
 (defun cc:avgx (vs) (/ (apply '+ (mapcar 'car vs)) (length vs)))
 
 (defun cc:main (ax / ss e1 e2 v1 v2 eL eR vL vR iL iR nL nR pL1 pL2 pR1 pR2
-                    Lx Rx Rx2 dx oy0 oy1 pathL pathR all lay xm y0 y1 olderr oldecho)
+                    Lx Rx Rx2 dx oy0 oy1 pathL pathR all lay xm y0 y1 olderr oldecho wv bmn bmx)
   (setq olderr *error* oldecho (getvar "CMDECHO"))
   (defun *error* (msg)
     (command "_.UNDO" "_End")
@@ -210,7 +218,10 @@
              (setvar "CMDECHO" 0)
              (command "_.UNDO" "_Begin")
              ;; holes, text etc. inside the moving shape go with it
-             (cc:move-inside eR (list eL eR) (cc:unrot (list dx 0.0) ax))
+             (setq wv (cc:verts eR)
+                   bmn (list (apply 'min (mapcar 'car wv)) (apply 'min (mapcar 'cadr wv)))
+                   bmx (list (apply 'max (mapcar 'car wv)) (apply 'max (mapcar 'cadr wv))))
+             (cc:move-inside bmn bmx (list eL eR) (cc:unrot (list dx 0.0) ax))
              (setq vR (mapcar '(lambda (v) (list (+ (car v) dx) (cadr v) (caddr v))) vR))
              ;; left path ends at oy0, right path starts at oy0 -> one closed outline
              (setq pathL (if (> (cadr pL2) (cadr pL1))

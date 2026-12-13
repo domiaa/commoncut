@@ -18,3 +18,5 @@ Holes and text inside the moved shape move with it. `Ctrl+Z` undoes one whole ru
 Shapes must be closed polylines (`JOIN` or `PEDIT` loose lines first, `CONVERTPOLY` old
 polylines). The facing edges must be straight. Cut the COMMON_CUT lines without kerf
 compensation.
+
+Every outline made by `CG` or `CJ` is put on layer **COMMON_CUT** (red) together with the common lines, so parts already done stand out from parts not done yet. Holes stay on their own layer.

@@ -1,7 +1,7 @@
 ;;; ===================================================================
 ;;;  CommonCut.lsp  -  common-line cutting for plasma, inside AutoCAD
 ;;;
-;;;  CCG    a block of parts in rows and columns: rows are lined up on the
+;;;  CG     a block of parts in rows and columns: rows are lined up on the
 ;;;         left, each row is pulled together, then the rows are pulled
 ;;;         together. Each line stops 10 mm short of the outline and of the
 ;;;         lines it meets, so no two cut lines intersect.
@@ -338,7 +338,7 @@
         (list (apply 'max (mapcar 'car v)) (apply 'max (mapcar 'cadr v)))))
 
 ;;; CCG: a block of parts in rows and columns
-(defun c:CCG (/ ss i en lst rows row bx olderr oldecho minx dx rmn rmx outl cur n ok)
+(defun c:CG (/ ss i en lst rows row bx olderr oldecho minx dx rmn rmx outl cur n ok)
   (setq olderr *error* oldecho (getvar "CMDECHO"))
   (defun *error* (msg)
     (command "_.UNDO" "_End")
@@ -523,5 +523,5 @@
   (setq *error* olderr)
   (princ))
 
-(princ "\nCommonCut loaded: CCG = common cut (row, column or grid), CJ = joint, CJW = joint width, CCSET = settings.")
+(princ "\nCommonCut loaded: CG = common cut (row, column or grid), CJ = joint, CJW = joint width, CCSET = settings.")
 (princ)

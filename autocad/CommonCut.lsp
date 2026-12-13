@@ -337,7 +337,7 @@
   (list (list (apply 'min (mapcar 'car v)) (apply 'min (mapcar 'cadr v)))
         (list (apply 'max (mapcar 'car v)) (apply 'max (mapcar 'cadr v)))))
 
-;;; CCG: a block of parts in rows and columns
+;;; CG: a block of parts in rows and columns
 (defun c:CG (/ ss i en lst rows row bx olderr oldecho minx dx rmn rmx outl cur n ok)
   (setq olderr *error* oldecho (getvar "CMDECHO"))
   (defun *error* (msg)

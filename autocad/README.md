@@ -13,7 +13,7 @@
 | `CJW` | Set the joint (neck) width, default 20 mm. |
 | `CCSET` | Set kerf (default 2.2 mm), trim at each end (10 mm), and bridges: every stretch of common line between part corners that is over 1000 mm gets a 10 mm uncut gap, 1 in its middle above 1000 mm, 2 from 2000 mm, and so on (both numbers adjustable, gap 0 = off). |
 
-Holes and text inside the moved shape move with it. `Ctrl+Z` undoes one `CC`.
+Holes and text inside the moved shape move with it. `Ctrl+Z` undoes one whole run.
 
 Shapes must be closed polylines (`JOIN` or `PEDIT` loose lines first, `CONVERTPOLY` old
 polylines). The facing edges must be straight. Cut the COMMON_CUT lines without kerf

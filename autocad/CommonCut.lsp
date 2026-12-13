@@ -6,7 +6,8 @@
 ;;;         together. Each line stops 10 mm short of the outline and of the
 ;;;         lines it meets, so no two cut lines intersect.
 ;;;  CJ     joint: connect two or more shapes into ONE contour with a neck
-;;;         of chosen width in the middle of the facing edges. Shapes stay
+;;;         of chosen width in the middle of the facing edges (straight and
+;;;         parallel, at any angle). Shapes stay
 ;;;         where they are, no common line. Chain: each shape is joined to
 ;;;         the nearest facing one.
 ;;;  CJW    set the joint width.
@@ -424,44 +425,76 @@
   (princ (strcat "\nCommonCut joint width " (rtos *cc-jw* 2 1) " mm."))
   (princ))
 
-;;; facing geometry of eA/eB in frame ax, or nil:
-;;; (gap eL eR vL iL vR iR Lx Rx oy0 oy1)
-(defun cc:jgeom (eA eB ax w / vA vB vL vR eL eR iL iR pL1 pL2 pR1 pR2 Lx Rx oy0 oy1 gap)
-  (setq vA (cc:ccw (cc:rot (cc:verts eA) ax))
-        vB (cc:ccw (cc:rot (cc:verts eB) ax)))
-  (if (< (cc:avgx vA) (cc:avgx vB))
-    (setq eL eA vL vA eR eB vR vB)
-    (setq eL eB vL vB eR eA vR vA))
-  (setq iL (cc:face vL "R") iR (cc:face vR "L"))
-  (if (and iL iR)
-    (progn
-      (setq pL1 (nth iL vL) pL2 (nth (rem (1+ iL) (length vL)) vL)
-            pR1 (nth iR vR) pR2 (nth (rem (1+ iR) (length vR)) vR)
-            Lx (/ (+ (car pL1) (car pL2)) 2.0)
-            Rx (/ (+ (car pR1) (car pR2)) 2.0)
-            gap (- Rx Lx)
-            oy0 (max (min (cadr pL1) (cadr pL2)) (min (cadr pR1) (cadr pR2)))
-            oy1 (min (max (cadr pL1) (cadr pL2)) (max (cadr pR1) (cadr pR2))))
-      (if (and (> gap *cc-tol*) (<= gap *cc-jmax*) (> (- oy1 oy0) (+ w (* 2.0 *cc-tol*))))
-        (list gap eL eR vL iL vR iR Lx Rx oy0 oy1)
-        nil))
-    nil))
+;;; x on the line p-q at height y
+(defun cc:xat (p q y)
+  (+ (car p) (* (- y (cadr p)) (/ (- (car q) (car p)) (- (cadr q) (cadr p))))))
 
-;;; build the joined contour; returns the new polyline
-(defun cc:joint (g ax w / eL eR vL iL vR iR Lx Rx m a b pL2 pR2 pathL pathR all lay)
-  (setq eL (nth 1 g) eR (nth 2 g) vL (nth 3 g) iL (nth 4 g) vR (nth 5 g) iR (nth 6 g)
-        Lx (nth 7 g) Rx (nth 8 g)
-        m (/ (+ (nth 9 g) (nth 10 g)) 2.0)
-        a (- m (/ w 2.0)) b (+ m (/ w 2.0))
-        pL2 (nth (rem (1+ iL) (length vL)) vL)
-        pR2 (nth (rem (1+ iR) (length vR)) vR))
-  ;; same outline rule as the common cut: left path ends at a, right path starts at a
-  (setq pathL (if (> (cadr pL2) (cadr (nth iL vL)))
-                (cc:path vL iL Lx b a)
-                (cc:path vL iL Lx a b))
-        pathR (if (< (cadr pR2) (cadr (nth iR vR)))
-                (cc:path vR iR Rx a b)
-                (cc:path vR iR Rx b a))
+;;; open path: point ps -> vertex i+1 ... vertex i (around) -> point pe
+(defun cc:path2 (vs i ps pe / n r k j v)
+  (setq n (length vs) r (list ps) k 1)
+  (repeat n
+    (setq j (rem (+ i k) n) v (nth j vs))
+    (setq r (cons (if (= j i) (list (car v) (cadr v) 0.0) v) r))
+    (setq k (1+ k)))
+  (reverse (cons pe r)))
+
+;;; best joint between left shape vL and right shape vR (frame already turned).
+;;; Facing edges: straight, parallel (any angle, steeper than 45 deg in this
+;;; frame), vL's edge going up, vR's edge going down, vR to the right.
+;;; Returns (gap eL eR vL i vR j a b), keeping the better of best and the new one.
+(defun cc:jbest (vL vR eL eR w best / nL nR i j p1 p2 q1 q2 l1 l2 cs y0 y1 m a b ga gb gap)
+  (setq nL (length vL) nR (length vR) i 0)
+  (repeat nL
+    (setq p1 (nth i vL) p2 (nth (rem (1+ i) nL) vL))
+    (if (and (equal (caddr p1) 0.0 1e-9)
+             (> (- (cadr p2) (cadr p1)) *cc-tol*)
+             (>= (abs (- (cadr p2) (cadr p1))) (abs (- (car p2) (car p1)))))
+      (progn
+        (setq j 0)
+        (repeat nR
+          (setq q1 (nth j vR) q2 (nth (rem (1+ j) nR) vR))
+          (if (and (equal (caddr q1) 0.0 1e-9) (> (- (cadr q1) (cadr q2)) *cc-tol*))
+            (progn
+              (setq l1 (distance (list (car p1) (cadr p1)) (list (car p2) (cadr p2)))
+                    l2 (distance (list (car q1) (cadr q1)) (list (car q2) (cadr q2)))
+                    cs (/ (+ (* (- (car p2) (car p1)) (- (car q2) (car q1)))
+                             (* (- (cadr p2) (cadr p1)) (- (cadr q2) (cadr q1))))
+                          (* l1 l2)))
+              (if (< cs -0.9998)
+                (progn
+                  (setq y0 (max (cadr p1) (cadr q2))
+                        y1 (min (cadr p2) (cadr q1)))
+                  (if (> (- y1 y0) (+ w (* 2.0 *cc-tol*)))
+                    (progn
+                      (setq m (/ (+ y0 y1) 2.0) a (- m (/ w 2.0)) b (+ m (/ w 2.0))
+                            ga (- (cc:xat q1 q2 a) (cc:xat p1 p2 a))
+                            gb (- (cc:xat q1 q2 b) (cc:xat p1 p2 b))
+                            gap (/ (+ ga gb) 2.0))
+                      (if (and (> ga *cc-tol*) (> gb *cc-tol*) (<= gap *cc-jmax*)
+                               (or (null best) (< gap (car best))))
+                        (setq best (list gap eL eR vL i vR j a b)))))))))
+          (setq j (1+ j)))))
+    (setq i (1+ i)))
+  best)
+
+;;; joint geometry of eA/eB in frame ax (either may be the left one), or nil
+(defun cc:jgeom (eA eB ax w / vA vB best)
+  (setq vA (cc:ccw (cc:rot (cc:verts eA) ax))
+        vB (cc:ccw (cc:rot (cc:verts eB) ax))
+        best (cc:jbest vA vB eA eB w nil)
+        best (cc:jbest vB vA eB eA w best))
+  best)
+
+;;; build the joined contour; returns the new polyline.
+;;; The two neck lines are horizontal in the frame (horizontal or vertical in
+;;; the drawing), w apart.
+(defun cc:joint (g ax w / eL eR vL i vR j a b p1 p2 q1 q2 pathL pathR all lay)
+  (setq eL (nth 1 g) eR (nth 2 g) vL (nth 3 g) i (nth 4 g) vR (nth 5 g) j (nth 6 g)
+        a (nth 7 g) b (nth 8 g)
+        p1 (nth i vL) p2 (nth (rem (1+ i) (length vL)) vL)
+        q1 (nth j vR) q2 (nth (rem (1+ j) (length vR)) vR))
+  (setq pathL (cc:path2 vL i (list (cc:xat p1 p2 b) b 0.0) (list (cc:xat p1 p2 a) a 0.0))
+        pathR (cc:path2 vR j (list (cc:xat q1 q2 a) a 0.0) (list (cc:xat q1 q2 b) b 0.0))
         all (cc:clean (append pathL pathR))
         lay (cdr (assoc 8 (entget eL))))
   (cc:mkpoly all ax lay)

@@ -1,22 +1,20 @@
 ;;; ===================================================================
 ;;;  CommonCut.lsp  -  common-line cutting for plasma, inside AutoCAD
 ;;;
-;;;  CC     select two or more closed polylines in a row. From left to right,
-;;;         each shape is moved onto the one before it with a kerf gap. The two facing edges
-;;;         are replaced by ONE common line (layer COMMON_CUT, red) on the
-;;;         centre of the kerf, shortened at both ends (trim). The outer
-;;;         edges become ONE closed outline. Holes / text inside the moved
-;;;         shape move with it.
-;;;  CCV    same for a column: from the bottom up, each shape moves down.
 ;;;  CCG    a block of parts in rows and columns: rows are lined up on the
 ;;;         left, each row is pulled together, then the rows are pulled
 ;;;         together. Each line stops 10 mm short of the outline and of the
 ;;;         lines it meets, so no two cut lines intersect.
+;;;  CJ     joint: connect two or more shapes into ONE contour with a neck
+;;;         of chosen width in the middle of the facing edges. Shapes stay
+;;;         where they are, no common line. Chain: each shape is joined to
+;;;         the nearest facing one.
+;;;  CJW    set the joint width.
 ;;;  CCSET  set kerf, trim, and bridges (a 10 mm uncut gap in common lines
 ;;;         over 1000 mm: 1 gap above 1000, 2 from 2000 ...).
 ;;;
 ;;;  Run CC again on the result and the next part to add more parts.
-;;;  Ctrl+Z undoes one CC completely.
+;;;  Ctrl+Z undoes one run completely.
 ;;;  Shapes must be closed LWPOLYLINEs (use JOIN or PEDIT first if they
 ;;;  are loose lines; CONVERTPOLY for old 2D polylines). The facing edges
 ;;;  must be straight.
@@ -26,6 +24,8 @@
 (if (not *cc-trim*) (setq *cc-trim* 10.0))
 (if (not *cc-every*) (setq *cc-every* 1000.0))
 (if (not *cc-gap*) (setq *cc-gap* 10.0))
+(if (not *cc-jw*) (setq *cc-jw* 20.0))
+(if (not *cc-jmax*) (setq *cc-jmax* 100.0))
 (setq *cc-tol* 0.5)
 
 (defun c:CCSET (/ k tr)
@@ -283,47 +283,6 @@
          (entdel eR)
          newpl)))))
 
-(defun cc:main (ax / ss i en lst olderr oldecho cur nxt n done skip)
-  (setq olderr *error* oldecho (getvar "CMDECHO"))
-  (defun *error* (msg)
-    (command "_.UNDO" "_End")
-    (setvar "CMDECHO" oldecho)
-    (setq *error* olderr)
-    (if (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")) (princ (strcat "\nCommonCut error: " msg)))
-    (princ))
-  (princ (strcat "\nCommonCut  kerf " (rtos *cc-kerf* 2 2) " mm, trim " (rtos *cc-trim* 2 1)
-                 " mm  (CCSET to change).  Select the shapes in one "
-                 (if (= ax "V") "column" "row") ": "))
-  (setq ss (ssget '((0 . "LWPOLYLINE"))) lst nil)
-  (if ss
-    (progn
-      (setq i 0)
-      (repeat (sslength ss)
-        (setq en (ssname ss i))
-        (if (cc:closed en)
-          (setq lst (cons (cons (cc:avgx (cc:rot (cc:verts en) ax)) en) lst)))
-        (setq i (1+ i)))))
-  (cond
-    ((< (length lst) 2)
-     (princ "\nSelect at least two CLOSED polylines (JOIN or PEDIT > Close first)."))
-    (T
-     ;; left to right (bottom to top for CCV); each next shape is pulled onto the group
-     (setq lst (mapcar 'cdr (cc:sort lst)))
-     (setvar "CMDECHO" 0)
-     (command "_.UNDO" "_Begin")
-     (setq cur (car lst) n 0 done T skip lst *cc-new* nil)
-     (foreach nxt (cdr lst)
-       (if done
-         (progn
-           (setq cur (cc:pair cur nxt ax skip))
-           (if cur (setq n (1+ n)) (setq done nil)))))
-     (cc:finish)
-     (command "_.UNDO" "_End")
-     (setvar "CMDECHO" oldecho)
-     (princ (strcat "\nCommonCut: " (itoa n) " common line(s) made."))))
-  (setq *error* olderr)
-  (princ))
-
 ;;; redraw the common lines made in this run with bridges. Lines are NOT
 ;;; joined across crossings: every line stops *cc-trim* mm short of the
 ;;; outline and of any other common line, so cut lines never intersect.
@@ -454,8 +413,115 @@
   (setq *error* olderr)
   (princ))
 
-(defun c:CC () (cc:main "H"))
-(defun c:CCV () (cc:main "V"))
 
-(princ "\nCommonCut loaded: CC = row, CCV = column, CCG = grid, CCSET = settings.")
+;;; ===================================================================
+;;;  CJ  joint: one contour around two shapes, connected by a neck
+;;; ===================================================================
+(defun c:CJW (/ w)
+  (initget 6)
+  (setq w (getreal (strcat "\nJoint (neck) width mm <" (rtos *cc-jw* 2 1) ">: ")))
+  (if w (setq *cc-jw* w))
+  (princ (strcat "\nCommonCut joint width " (rtos *cc-jw* 2 1) " mm."))
+  (princ))
+
+;;; facing geometry of eA/eB in frame ax, or nil:
+;;; (gap eL eR vL iL vR iR Lx Rx oy0 oy1)
+(defun cc:jgeom (eA eB ax w / vA vB vL vR eL eR iL iR pL1 pL2 pR1 pR2 Lx Rx oy0 oy1 gap)
+  (setq vA (cc:ccw (cc:rot (cc:verts eA) ax))
+        vB (cc:ccw (cc:rot (cc:verts eB) ax)))
+  (if (< (cc:avgx vA) (cc:avgx vB))
+    (setq eL eA vL vA eR eB vR vB)
+    (setq eL eB vL vB eR eA vR vA))
+  (setq iL (cc:face vL "R") iR (cc:face vR "L"))
+  (if (and iL iR)
+    (progn
+      (setq pL1 (nth iL vL) pL2 (nth (rem (1+ iL) (length vL)) vL)
+            pR1 (nth iR vR) pR2 (nth (rem (1+ iR) (length vR)) vR)
+            Lx (/ (+ (car pL1) (car pL2)) 2.0)
+            Rx (/ (+ (car pR1) (car pR2)) 2.0)
+            gap (- Rx Lx)
+            oy0 (max (min (cadr pL1) (cadr pL2)) (min (cadr pR1) (cadr pR2)))
+            oy1 (min (max (cadr pL1) (cadr pL2)) (max (cadr pR1) (cadr pR2))))
+      (if (and (> gap *cc-tol*) (<= gap *cc-jmax*) (> (- oy1 oy0) (+ w (* 2.0 *cc-tol*))))
+        (list gap eL eR vL iL vR iR Lx Rx oy0 oy1)
+        nil))
+    nil))
+
+;;; build the joined contour; returns the new polyline
+(defun cc:joint (g ax w / eL eR vL iL vR iR Lx Rx m a b pL2 pR2 pathL pathR all lay)
+  (setq eL (nth 1 g) eR (nth 2 g) vL (nth 3 g) iL (nth 4 g) vR (nth 5 g) iR (nth 6 g)
+        Lx (nth 7 g) Rx (nth 8 g)
+        m (/ (+ (nth 9 g) (nth 10 g)) 2.0)
+        a (- m (/ w 2.0)) b (+ m (/ w 2.0))
+        pL2 (nth (rem (1+ iL) (length vL)) vL)
+        pR2 (nth (rem (1+ iR) (length vR)) vR))
+  ;; same outline rule as the common cut: left path ends at a, right path starts at a
+  (setq pathL (if (> (cadr pL2) (cadr (nth iL vL)))
+                (cc:path vL iL Lx b a)
+                (cc:path vL iL Lx a b))
+        pathR (if (< (cadr pR2) (cadr (nth iR vR)))
+                (cc:path vR iR Rx a b)
+                (cc:path vR iR Rx b a))
+        all (cc:clean (append pathL pathR))
+        lay (cdr (assoc 8 (entget eL))))
+  (cc:mkpoly all ax lay)
+  (entdel eL)
+  (entdel eR)
+  (entlast))
+
+;;; list without item x
+(defun cc:remove (x lst / r)
+  (foreach y lst (if (not (equal x y)) (setq r (cons y r))))
+  (reverse r))
+
+(defun c:CJ (/ ss i en lst cur best g ax gg olderr oldecho n)
+  (setq olderr *error* oldecho (getvar "CMDECHO"))
+  (defun *error* (msg)
+    (command "_.UNDO" "_End")
+    (setvar "CMDECHO" oldecho)
+    (setq *error* olderr)
+    (if (not (wcmatch (strcase msg) "*CANCEL*,*QUIT*")) (princ (strcat "\nCommonCut error: " msg)))
+    (princ))
+  (princ (strcat "\nCommonCut JOINT  width " (rtos *cc-jw* 2 1)
+                 " mm (CJW to change).  Select the shapes to join: "))
+  (setq ss (ssget '((0 . "LWPOLYLINE"))) lst nil)
+  (if ss
+    (progn
+      (setq i 0)
+      (repeat (sslength ss)
+        (setq en (ssname ss i))
+        (if (cc:closed en) (setq lst (cons en lst)))
+        (setq i (1+ i)))))
+  (if (< (length lst) 2)
+    (princ "\nSelect at least two CLOSED polylines.")
+    (progn
+      (setvar "CMDECHO" 0)
+      (command "_.UNDO" "_Begin")
+      ;; start from the bottom-left shape, then keep joining the nearest facing shape
+      (setq lst (mapcar 'cdr (cc:sort (mapcar '(lambda (e) (cons (+ (car (car (cc:vbox e)))
+                                                                     (cadr (car (cc:vbox e)))) e)) lst)))
+            cur (car lst) lst (cdr lst) n 0)
+      (while (and cur lst)
+        (setq best nil)
+        (foreach e lst
+          (foreach ax '("H" "V")
+            (setq gg (cc:jgeom cur e ax *cc-jw*))
+            (if (and gg (or (null best) (< (car gg) (car (car best)))))
+              (setq best (list gg ax e)))))
+        (if best
+          (progn
+            (setq cur (cc:joint (car best) (cadr best) *cc-jw*)
+                  lst (cc:remove (caddr best) lst)
+                  n (1+ n)))
+          (progn
+            (princ (strcat "\n" (itoa (length lst))
+                           " shape(s) not joined: no straight facing edge long enough for the joint."))
+            (setq cur nil))))
+      (command "_.UNDO" "_End")
+      (setvar "CMDECHO" oldecho)
+      (princ (strcat "\nCommonCut JOINT: " (itoa n) " joint(s) made."))))
+  (setq *error* olderr)
+  (princ))
+
+(princ "\nCommonCut loaded: CCG = common cut (row, column or grid), CJ = joint, CJW = joint width, CCSET = settings.")
 (princ)
